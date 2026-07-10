@@ -252,6 +252,7 @@ en:
   error_attachment_not_found: "Attachment %{name} not found"
   error_invalid_authenticity_token: "Invalid form authenticity token."
   error_query_statement_invalid: "An error occurred while executing the query and has been logged. Please report this error to your Redmine administrator."
+  error_api_rate_limit_exceeded: "Rate limit exceeded. Please retry later."
 
   mail_subject_lost_password: "Your %{value} password"
   mail_body_lost_password: 'To change your password, click on the following link:'
@@ -490,6 +491,7 @@ en:
   setting_issue_done_ratio_issue_status: Use the issue status
   setting_start_of_week: Start calendars on
   setting_rest_api_enabled: Enable REST web service
+  setting_rest_api_rate_limit: Maximum number of API requests per minute and user or IP (0 means no limit)
   setting_cache_formatted_text: Cache formatted text
   setting_default_notification_option: Default notification option
   setting_commit_logtime_enabled: Enable time logging

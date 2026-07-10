@@ -61,7 +61,7 @@ class ApplicationController < ActionController::Base
     end
   end
 
-  before_action :session_expiration, :user_setup, :check_if_login_required, :set_localization, :check_password_change, :check_twofa_activation
+  before_action :session_expiration, :user_setup, :check_api_rate_limit, :check_if_login_required, :set_localization, :check_password_change, :check_twofa_activation
   after_action :record_project_usage
 
   rescue_from ::Unauthorized, :with => :deny_access
@@ -170,6 +170,25 @@ class ApplicationController < ActionController::Base
     # store current ip address in user object ephemerally
     user.remote_ip = request.remote_ip if user
     user
+  end
+
+  # Rejects the request with 429 Too Many Requests when the API caller
+  # exceeded Setting.rest_api_rate_limit requests per minute.
+  # Requests are counted per user when authenticated, per source IP
+  # otherwise, so that repeated requests with invalid credentials are
+  # throttled as well. Web UI requests are never throttled.
+  def check_api_rate_limit
+    return unless api_request?
+
+    limit = Setting.rest_api_rate_limit.to_i
+    bucket = User.current.logged? ? "user/#{User.current.id}" : "ip/#{request.remote_ip}"
+    if Redmine::ApiRateLimiter.throttled?(bucket, limit)
+      logger.warn("API rate limit exceeded for #{bucket} (#{request.request_method} #{request.path})") if logger
+      response.headers['Retry-After'] = Redmine::ApiRateLimiter.retry_after.to_s
+      response.headers['X-RateLimit-Limit'] = limit.to_s
+      @error_messages = [l(:error_api_rate_limit_exceeded)]
+      render :template => 'common/error_messages', :format => [:api], :status => :too_many_requests, :layout => nil
+    end
   end
 
   def autologin_cookie_name
