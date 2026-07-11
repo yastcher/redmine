@@ -30,6 +30,9 @@ class ApplicationController < ActionController::Base
   include AvatarsHelper
   include IconsHelper
 
+  # Length of the window used to rate limit the API, in seconds
+  API_RATE_LIMIT_WINDOW = 60
+
   helper :routes
   helper :avatars
   helper :icons
@@ -61,7 +64,7 @@ class ApplicationController < ActionController::Base
     end
   end
 
-  before_action :session_expiration, :user_setup, :check_if_login_required, :set_localization, :check_password_change, :check_twofa_activation
+  before_action :session_expiration, :user_setup, :check_api_rate_limit, :check_if_login_required, :set_localization, :check_password_change, :check_twofa_activation
   after_action :record_project_usage
 
   rescue_from ::Unauthorized, :with => :deny_access
@@ -170,6 +173,33 @@ class ApplicationController < ActionController::Base
     # store current ip address in user object ephemerally
     user.remote_ip = request.remote_ip if user
     user
+  end
+
+  # Rate limits the API to Setting.rest_api_rate_limit requests per minute,
+  # using the rate limiting provided by Action Controller. Requests are
+  # counted per user when authenticated, per source IP otherwise, so that
+  # repeated requests with invalid credentials are throttled as well.
+  # Web UI requests are never throttled.
+  def check_api_rate_limit
+    limit = Setting.rest_api_rate_limit.to_i
+    return unless api_request? && limit > 0
+
+    rate_limiting(
+      :to => limit, :within => API_RATE_LIMIT_WINDOW.seconds,
+      :by => lambda {User.current.logged? ? "user/#{User.current.id}" : "ip/#{request.remote_ip}"},
+      :with => lambda {render_api_rate_limit_exceeded(limit)},
+      :store => Rails.cache
+    )
+  end
+
+  # Renders a 429 Too Many Requests response for an API request that
+  # exceeded the rate limit
+  def render_api_rate_limit_exceeded(limit)
+    logger.warn("API rate limit exceeded (#{request.request_method} #{request.path})") if logger
+    response.headers['Retry-After'] = API_RATE_LIMIT_WINDOW.to_s
+    response.headers['X-RateLimit-Limit'] = limit.to_s
+    @error_messages = [l(:error_api_rate_limit_exceeded)]
+    render :template => 'common/error_messages', :format => [:api], :status => :too_many_requests, :layout => nil
   end
 
   def autologin_cookie_name
