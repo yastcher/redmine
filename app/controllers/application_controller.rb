@@ -30,6 +30,9 @@ class ApplicationController < ActionController::Base
   include AvatarsHelper
   include IconsHelper
 
+  # Length of the window used to rate limit the API, in seconds
+  API_RATE_LIMIT_WINDOW = 60
+
   helper :routes
   helper :avatars
   helper :icons
@@ -172,23 +175,31 @@ class ApplicationController < ActionController::Base
     user
   end
 
-  # Rejects the request with 429 Too Many Requests when the API caller
-  # exceeded Setting.rest_api_rate_limit requests per minute.
-  # Requests are counted per user when authenticated, per source IP
-  # otherwise, so that repeated requests with invalid credentials are
-  # throttled as well. Web UI requests are never throttled.
+  # Rate limits the API to Setting.rest_api_rate_limit requests per minute,
+  # using the rate limiting provided by Action Controller. Requests are
+  # counted per user when authenticated, per source IP otherwise, so that
+  # repeated requests with invalid credentials are throttled as well.
+  # Web UI requests are never throttled.
   def check_api_rate_limit
-    return unless api_request?
-
     limit = Setting.rest_api_rate_limit.to_i
-    bucket = User.current.logged? ? "user/#{User.current.id}" : "ip/#{request.remote_ip}"
-    if Redmine::ApiRateLimiter.throttled?(bucket, limit)
-      logger.warn("API rate limit exceeded for #{bucket} (#{request.request_method} #{request.path})") if logger
-      response.headers['Retry-After'] = Redmine::ApiRateLimiter.retry_after.to_s
-      response.headers['X-RateLimit-Limit'] = limit.to_s
-      @error_messages = [l(:error_api_rate_limit_exceeded)]
-      render :template => 'common/error_messages', :format => [:api], :status => :too_many_requests, :layout => nil
-    end
+    return unless api_request? && limit > 0
+
+    rate_limiting(
+      :to => limit, :within => API_RATE_LIMIT_WINDOW.seconds,
+      :by => lambda {User.current.logged? ? "user/#{User.current.id}" : "ip/#{request.remote_ip}"},
+      :with => lambda {render_api_rate_limit_exceeded(limit)},
+      :store => Rails.cache
+    )
+  end
+
+  # Renders a 429 Too Many Requests response for an API request that
+  # exceeded the rate limit
+  def render_api_rate_limit_exceeded(limit)
+    logger.warn("API rate limit exceeded (#{request.request_method} #{request.path})") if logger
+    response.headers['Retry-After'] = API_RATE_LIMIT_WINDOW.to_s
+    response.headers['X-RateLimit-Limit'] = limit.to_s
+    @error_messages = [l(:error_api_rate_limit_exceeded)]
+    render :template => 'common/error_messages', :format => [:api], :status => :too_many_requests, :layout => nil
   end
 
   def autologin_cookie_name

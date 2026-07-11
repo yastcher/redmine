@@ -69,3 +69,18 @@ has actually started.
 **A.** A single docs commit is fine — nothing prescribes otherwise (final history: two commits
 on top of the tag). Both unfinished items are operations outside the repository (push, PR);
 the checklist was reworded accordingly.
+
+### Q8. A Redmine committer replied on the ticket: "Is there any reason why you didn't use the existing rate_limit API provided since Rails 7.2?" Conduct research on this issue.
+
+**A.** `ActionController::RateLimiting` is included in `ActionController::Base` in 7.2 as well
+as 8.x, so it was available from the start; the recon compared a hand-written filter against
+rack-attack and a Rack middleware and never looked at the framework itself. Both branches now
+count with Rails, which deleted the custom counter and its unit test.
+
+The public `rate_limit` macro still does not fit, and that is the substance of the reply: `to:`
+and `within:` are captured when the class body runs, so they are boot-time constants, while
+`rest_api_rate_limit` is an admin setting editable without a restart. Calling `rate_limiting`
+from the existing `before_action` keeps the setting and reuses Rails' counter, at the price of
+depending on a private method — named up front in the reply, together with the
+`configuration.yml` fallback if the maintainers prefer the public macro. Recorded as decision
+D11, which reverses D3.

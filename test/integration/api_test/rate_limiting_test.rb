@@ -22,14 +22,13 @@ require_relative '../../test_helper'
 class Redmine::ApiTest::RateLimitingTest < Redmine::ApiTest::Base
   def setup
     super
-    # The test environment runs with the :null_store cache, which does not
-    # keep counters, so give the limiter a real in-memory store
-    Redmine::ApiRateLimiter.store = ActiveSupport::Cache::MemoryStore.new
+    # The test environment is configured with the :null_store cache, which
+    # does not keep the request counters, so use a real store instead
+    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
   end
 
   def teardown
     super
-    Redmine::ApiRateLimiter.store = nil
     User.current = nil
   end
 
@@ -43,7 +42,7 @@ class Redmine::ApiTest::RateLimitingTest < Redmine::ApiTest::Base
     end
   end
 
-  def test_api_requests_over_the_limit_should_get_429_with_retry_after_header
+  def test_api_requests_over_the_limit_should_get_429_with_rate_limit_headers
     with_settings :rest_api_rate_limit => '2' do
       2.times do
         get '/users/current.json', :headers => credentials('jsmith')
@@ -54,7 +53,7 @@ class Redmine::ApiTest::RateLimitingTest < Redmine::ApiTest::Base
       get '/users/current.json', :headers => credentials('jsmith')
 
       assert_response :too_many_requests
-      assert_includes 1..60, response.headers['Retry-After'].to_i
+      assert_equal '60', response.headers['Retry-After']
       assert_equal '2', response.headers['X-RateLimit-Limit']
       assert_equal ['Rate limit exceeded. Please retry later.'], response.parsed_body['errors']
     end
@@ -85,6 +84,25 @@ class Redmine::ApiTest::RateLimitingTest < Redmine::ApiTest::Base
       assert_response :too_many_requests
 
       get '/users/current.json', :headers => credentials('admin')
+
+      assert_response :ok
+    end
+  end
+
+  # Action Controller keys its counters on controller_path, so each API
+  # controller gets its own bucket. Rails 8 adds a scope: option that would
+  # allow a single bucket for the whole API.
+  def test_rate_limit_should_be_counted_per_controller
+    with_settings :rest_api_rate_limit => '1' do
+      get '/users/current.json', :headers => credentials('jsmith')
+
+      assert_response :ok
+
+      get '/users/current.json', :headers => credentials('jsmith')
+
+      assert_response :too_many_requests
+
+      get '/issues.json', :headers => credentials('jsmith')
 
       assert_response :ok
     end

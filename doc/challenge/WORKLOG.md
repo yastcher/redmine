@@ -54,6 +54,7 @@ restricting token generation and key rotation (related #44063).
 | D8 | Branch `feature/43881-api-rate-limiting`; delivery as fork-internal PR (feature → `base-6.1.2` branch pushed from the tag) for a clean reviewable diff | Redmine imposes no branch conventions on forks (and takes no GitHub PRs at all), so the name serves TaxDome reviewers: upstream issue # + topic | ✅ confirmed |
 | D9 | **No PR to upstream GitHub.** Optional post-submission follow-up: port the patch to trunk and attach it to #43881 on redmine.org | CONTRIBUTING.md: GitHub is a mirror, PRs are ignored; wiki Contribute: patches go to the redmine.org tracker and must target **trunk only** ("Patches are not accepted for stable releases"). Upstreaming done by-the-rules is a bonus signal, but it's separate work (trunk has diverged: Rails 8.1, renamed settings tab) outside the ~2h slice | ✅ confirmed |
 | D10 | Commit style = Redmine house style (imperative sentence, trailing period, `(#43881)` ref — no conventional-commit prefixes), two commits: code+tests first, all documentation last | Matches the project's `git log` (e.g. `Fix RuboCop Style/ArrayIntersect (#44243).`); one patch-shaped code commit eases the optional trunk port; docs last keep the code history clean | ✅ confirmed |
+| D11 | **Reverses D3 after upstream review:** drop the custom `Redmine::ApiRateLimiter` and count with `ActionController::RateLimiting`, calling `rate_limiting` from the existing filter | A Redmine committer asked on #43881 why the patch ignored the `rate_limit` API Rails has shipped since 7.2. The recon weighed a custom filter against rack-attack and middleware but never checked the framework itself. Rails' counter removes ~40 lines plus a unit test and brings the `rate_limit.action_controller` notification (a better audit-logging hook than our `logger.warn`). The public macro still does not fit: `to:`/`within:` bind when the class body runs, so it cannot read a runtime-editable `Setting` — hence `rate_limiting` from an explicit `before_action`, at the price of a private method. On Rails 7.2 (6.1.2) the counter keys on `controller_path`, so buckets are per controller; the trunk patch uses `scope: 'api'` (Rails 8) for one API-wide bucket | ✅ confirmed |
 
 ## Design blueprint (post-recon)
 
@@ -217,3 +218,26 @@ limit value for authenticated and anonymous buckets.
   commits on top of the tag — the patch-shaped code+tests commit, then all documentation
   (decision D10). Moved the artifacts (`WORKLOG.md`, `QA_LOG.md`) from the repo root into
   `doc/challenge/`; `README_CHALLENGE.md` stays at root as the reviewers' entry point (D5 amended).
+
+### 2026-07-11 — upstream review
+
+- Ported the slice to trunk (branch `43881-rate-limit-trunk`, cherry-picked onto `upstream/master`),
+  announced the work on #43881 and attached the patch produced with `git format-patch`, following
+  the project's own contribution checklist. Tests on trunk: 383 runs in `test/integration/api_test/`,
+  no failures.
+- **Marius BĂLTEANU (Redmine core) asked why the patch did not use the `rate_limit` API that Rails
+  has shipped since 7.2.** Checked the actionpack sources of both versions: `ActionController::RateLimiting`
+  is included in `ActionController::Base` in 7.2.3 and 8.1.3, so it was available all along and the
+  recon simply missed it.
+- Reworked both branches to count with Rails (decision D11): `lib/redmine/api_rate_limiter.rb` and its
+  unit test are gone, `check_api_rate_limit` now calls `rate_limiting`. The public `rate_limit` macro
+  still cannot be used, because `to:` and `within:` are captured when the class body runs while the
+  limit lives in a runtime-editable `Setting`.
+- Answered on the ticket with the reworked patch, the private-method caveat named up front, and a
+  `configuration.yml` fallback if the maintainers would rather stay on the public macro.
+- Behaviour differs by Rails version and is documented in the README: on 7.2 (this branch) the counter
+  keys on `controller_path`, so buckets are per controller; the trunk patch passes `scope: 'api'` for a
+  single API-wide bucket. `Retry-After` is now the full window rather than the exact remainder, since
+  Rails' counter expires by TTL and does not expose it.
+- Tests after the rework: 365 runs in `test/integration/api_test/` on this branch, 383 on trunk, no
+  failures; RuboCop clean on the touched files.
